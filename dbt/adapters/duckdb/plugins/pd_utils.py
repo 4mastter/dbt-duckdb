@@ -31,9 +31,10 @@ def _csv_read_kwargs(target_config: TargetConfig) -> Dict[str, Any]:
     if is_false_option(options.get("header", True)):
         kwargs["header"] = None
         kwargs["names"] = [c.column for c in target_config.column_list]
+    # only the model's own null string is NULL: by default pandas also drops text such as 'NA'
     null_string = options.get("nullstr", options.get("null"))
-    if null_string not in (None, ""):
-        kwargs["na_values"] = [str(null_string)]
+    kwargs["keep_default_na"] = False
+    kwargs["na_values"] = ["" if null_string is None else str(null_string)]
     quote = options.get("quote")
     if quote:
         kwargs["quotechar"] = quote
@@ -56,6 +57,10 @@ def target_to_df(target_config: TargetConfig) -> pd.DataFrame:
         raise Exception("Target config does not have a location")
     if location.format == "csv":
         df = pd.read_csv(location.path, **_csv_read_kwargs(target_config))
+        # without its default null strings pandas reads a column that holds a NaN as text
+        for c in target_config.column_list:
+            if c.is_float() and c.column in df.columns:
+                df[c.column] = df[c.column].astype(float)
         if target_config.wrote_sentinel:
             # the file holds only the row of NULLs written for a model that returned no rows
             df = df.iloc[0:0]

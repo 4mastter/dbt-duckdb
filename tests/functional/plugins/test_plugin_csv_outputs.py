@@ -157,6 +157,54 @@ class TestPluginCsvNullAndQuote(BasePluginSqliteOutputs):
         assert stored == expected
 
 
+null_like_text_models = {
+    "csv_null_like_text": "",
+    # NULLs are written as "-", so the empty string is a value of its own
+    "csv_null_like_text_custom_null": ", options={'null': '-'}",
+}
+
+
+class TestPluginCsvNullLikeText(BasePluginSqliteOutputs):
+    """Text that pandas reads as missing by default, such as 'NA', stays text."""
+
+    @pytest.fixture(scope="class")
+    def models(self):
+        return {
+            f"{name}.sql": f"""
+                {{{{ config(materialized='external', plugin='sql', format='csv'{options}) }}}}
+                select * from (values
+                    (1, 'NA', 1.5::double),
+                    (2, 'None', 'nan'::double),
+                    (3, 'null', null),
+                    (4, 'nan', 'inf'::double),
+                    (5, null, 2.0::double),
+                    (6, '', 3.0::double)
+                ) t(id, name, amount)
+            """
+            for name, options in null_like_text_models.items()
+        }
+
+    def test_null_like_text(self, project, sqlite_path):
+        run_dbt()
+
+        db = sqlite3.connect(sqlite_path)
+        try:
+            for name in null_like_text_models:
+                relation = relation_from_name(project.adapter, name)
+                viewed = project.run_sql(
+                    f"select id, name from {relation} order by id", fetch="all"
+                )
+                stored = db.execute(f"SELECT id, name FROM {name} ORDER BY id").fetchall()
+                assert [r[1] for r in stored[:5]] == ["NA", "None", "null", "nan", None], name
+                assert stored == [tuple(r) for r in viewed], name
+
+                # a NaN in a double column does not turn the column into text
+                amounts = db.execute(f"SELECT amount FROM {name} ORDER BY id").fetchall()
+                assert [r[0] for r in amounts] == [1.5, None, None, float("inf"), 2.0, 3.0], name
+        finally:
+            db.close()
+
+
 empty_models = {
     "csv_empty": """
         {{ config(materialized='external', plugin='sql', format='csv') }}
