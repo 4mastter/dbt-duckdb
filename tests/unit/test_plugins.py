@@ -199,7 +199,8 @@ class TestPdUtilsCsvOptions:
         assert kwargs["names"] == ["zip", "n"]
         assert kwargs["escapechar"] == "\\"
         assert kwargs["quotechar"] == '"'
-        assert kwargs["na_values"] == ["NA"]
+        assert kwargs["na_values"]["zip"] == ["NA"]
+        assert {"NA", "", "nan"} <= set(kwargs["na_values"]["n"])
 
     @pytest.mark.parametrize(
         "options,copy_options,expected_quotechar,expected_escapechar",

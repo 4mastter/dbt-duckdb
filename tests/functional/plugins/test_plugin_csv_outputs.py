@@ -205,6 +205,37 @@ class TestPluginCsvNullLikeText(BasePluginSqliteOutputs):
             db.close()
 
 
+class TestPluginCsvReadNullstrInNumbers(BasePluginSqliteOutputs):
+    """Text that the view reads as NULL in a numeric column is stored as NULL."""
+
+    @pytest.fixture(scope="class")
+    def models(self):
+        return {
+            "csv_read_nullstr.sql": """
+                {{ config(materialized='external', plugin='sql', format='csv',
+                          csv_read_options={'auto_detect': true, 'nullstr': 'NA'}) }}
+                select * from (values
+                    (1, '1.5', '10'), (2, 'NA', 'NA'), (3, '2.5', '30')
+                ) t(id, amount, quantity)
+            """
+        }
+
+    def test_read_nullstr_in_numbers(self, project, sqlite_path):
+        run_dbt()
+
+        expected = [(1, 1.5, 10), (2, None, None), (3, 2.5, 30)]
+        relation = relation_from_name(project.adapter, "csv_read_nullstr")
+        viewed = project.run_sql(f"select * from {relation} order by id", fetch="all")
+        assert [tuple(r) for r in viewed] == expected
+
+        db = sqlite3.connect(sqlite_path)
+        try:
+            stored = db.execute("SELECT * FROM csv_read_nullstr ORDER BY id").fetchall()
+        finally:
+            db.close()
+        assert stored == expected
+
+
 empty_models = {
     "csv_empty": """
         {{ config(materialized='external', plugin='sql', format='csv') }}

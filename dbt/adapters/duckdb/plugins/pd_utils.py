@@ -8,6 +8,30 @@ from ..utils import TargetConfig
 from ..utils import unquote_sql_string
 
 
+# the text that pandas.read_csv reads as missing by default
+PANDAS_NA_VALUES = (
+    "",
+    "#N/A",
+    "#N/A N/A",
+    "#NA",
+    "-1.#IND",
+    "-1.#QNAN",
+    "-NaN",
+    "-nan",
+    "1.#IND",
+    "1.#QNAN",
+    "<NA>",
+    "N/A",
+    "NA",
+    "NULL",
+    "NaN",
+    "None",
+    "n/a",
+    "nan",
+    "null",
+)
+
+
 def _unquote(value: Any) -> Any:
     return unquote_sql_string(value) if isinstance(value, str) else value
 
@@ -31,10 +55,14 @@ def _csv_read_kwargs(target_config: TargetConfig) -> Dict[str, Any]:
     if is_false_option(options.get("header", True)):
         kwargs["header"] = None
         kwargs["names"] = [c.column for c in target_config.column_list]
-    # only the model's own null string is NULL: by default pandas also drops text such as 'NA'
-    null_string = options.get("nullstr", options.get("null"))
+    # in a text column only the model's own null string is NULL, so that 'NA' stays text
+    null_option = options.get("nullstr", options.get("null"))
+    null_string = "" if null_option is None else str(null_option)
     kwargs["keep_default_na"] = False
-    kwargs["na_values"] = ["" if null_string is None else str(null_string)]
+    kwargs["na_values"] = {
+        c.column: [null_string] if c.is_string() else [null_string, *PANDAS_NA_VALUES]
+        for c in target_config.column_list
+    }
     quote = options.get("quote")
     if quote:
         kwargs["quotechar"] = quote
@@ -57,10 +85,6 @@ def target_to_df(target_config: TargetConfig) -> pd.DataFrame:
         raise Exception("Target config does not have a location")
     if location.format == "csv":
         df = pd.read_csv(location.path, **_csv_read_kwargs(target_config))
-        # without its default null strings pandas reads a column that holds a NaN as text
-        for c in target_config.column_list:
-            if c.is_float() and c.column in df.columns:
-                df[c.column] = df[c.column].astype(float)
         if target_config.wrote_sentinel:
             # the file holds only the row of NULLs written for a model that returned no rows
             df = df.iloc[0:0]
